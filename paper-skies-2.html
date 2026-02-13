@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OFFICE SKIES — Prototype</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#000; overflow:hidden; }
+  canvas { display:block; }
+
+  #hud {
+    position:fixed; top:0; left:0; width:100%; height:100%;
+    pointer-events:none;
+    font-family:'Courier New', monospace; font-size:11px;
+    color:rgba(180,220,160,0.85);
+    display:none;
+  }
+  #tl { position:absolute; top:20px; left:20px; line-height:2.2; letter-spacing:1px; }
+  #tr { position:absolute; top:20px; right:20px; text-align:right; line-height:2; letter-spacing:2px; }
+  #bl { position:absolute; bottom:28px; left:50%; transform:translateX(-50%); text-align:center; letter-spacing:1px; opacity:0.45; }
+
+  /* Crosshair */
+  #xhair {
+    position:absolute; top:50%; left:50%;
+    transform:translate(-50%,-50%);
+    width:28px; height:28px;
+  }
+  #xhair::before,#xhair::after {
+    content:''; position:absolute; background:rgba(180,220,160,0.7);
+  }
+  #xhair::before { width:1px; height:12px; left:50%; top:0; transform:translateX(-50%); }
+  #xhair::after  { width:12px; height:1px; top:50%; left:0; transform:translateY(-50%); }
+  .xring {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:20px; height:20px; border:1px solid rgba(180,220,160,0.5); border-radius:50%;
+  }
+
+  /* Throttle bar */
+  #thrBar {
+    position:absolute; bottom:28px; right:24px;
+    width:8px; height:80px;
+    border:1px solid rgba(180,220,160,0.3);
+    border-radius:3px; overflow:hidden;
+  }
+  #thrFill {
+    position:absolute; bottom:0; left:0; width:100%;
+    background:rgba(180,220,160,0.6);
+    transition:height 0.1s;
+    border-radius:2px;
+  }
+
+  /* Start screen */
+  #start {
+    position:fixed; top:0; left:0; width:100%; height:100%;
+    background:#0a0f0a;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color:#a8d890; font-family:'Courier New', monospace;
+    gap:10px;
+  }
+  .s-sub  { font-size:10px; letter-spacing:5px; opacity:0.4; }
+  .s-title{ font-size:48px; letter-spacing:10px; font-weight:bold;
+             text-shadow:0 0 40px rgba(168,216,144,0.4); margin:4px 0; }
+  .s-rule { width:260px; height:1px; background:rgba(168,216,144,0.2); margin:12px 0; }
+
+  .ctrlTable { border-collapse:collapse; font-size:11px; }
+  .ctrlTable td { padding:3px 16px; }
+  .ctrlTable td:first-child { opacity:0.45; text-align:right; }
+
+  #startBtn {
+    margin-top:22px; padding:11px 44px;
+    background:transparent; border:1px solid rgba(168,216,144,0.5);
+    color:#a8d890; font-family:'Courier New', monospace;
+    font-size:12px; letter-spacing:5px; cursor:pointer;
+    transition:all 0.2s;
+  }
+  #startBtn:hover { background:rgba(168,216,144,0.12); border-color:#a8d890; }
+  .gp-note { font-size:10px; opacity:0.35; margin-top:6px; letter-spacing:1px; }
+</style>
+</head>
+<body>
+
+<!-- START SCREEN -->
+<div id="start">
+  <div class="s-sub">PROTOTYPE v0.1</div>
+  <div class="s-title">OFFICE SKIES</div>
+  <div class="s-sub">PLACEHOLDER FLIGHT TEST</div>
+  <div class="s-rule"></div>
+  <table class="ctrlTable">
+    <tr><td>W / S</td><td>Pitch up / down</td></tr>
+    <tr><td>A / D</td><td>Roll left / right</td></tr>
+    <tr><td>Q / E</td><td>Yaw left / right</td></tr>
+    <tr><td>SHIFT</td><td>Throttle up</td></tr>
+    <tr><td>CTRL</td><td>Throttle down</td></tr>
+    <tr><td>R</td><td>Reset position</td></tr>
+  </table>
+  <div class="s-rule"></div>
+  <table class="ctrlTable">
+    <tr><td>L. Stick</td><td>Roll / Pitch</td></tr>
+    <tr><td>R2 / L2</td><td>Throttle up / down</td></tr>
+    <tr><td>L1 / R1</td><td>Yaw left / right</td></tr>
+  </table>
+  <button id="startBtn" onclick="startGame()">PRESS TO FLY</button>
+  <div class="gp-note">Controller: press any button to activate</div>
+</div>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="tl">
+    <div>SPD &nbsp;<span id="spdVal">000</span></div>
+    <div>ALT &nbsp;<span id="altVal">000</span></div>
+  </div>
+  <div id="tr">
+    <div>OFFICE SKIES</div>
+    <div style="opacity:0.3;font-size:9px">PROTO v0.1</div>
+  </div>
+  <div id="bl">W/S · PITCH &nbsp;&nbsp; A/D · ROLL &nbsp;&nbsp; Q/E · YAW &nbsp;&nbsp; SHIFT/CTRL · THROTTLE &nbsp;&nbsp; R · RESET</div>
+  <div id="xhair"><div class="xring"></div></div>
+  <div id="thrBar"><div id="thrFill" style="height:50%"></div></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  RENDERER + SCENE
+// ═══════════════════════════════════════════════════════════════
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe4ee); // cool fluorescent office light
+scene.fog = new THREE.FogExp2(0xcfe4ee, 0.0022);
+
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.05, 1500);
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+
+// ═══════════════════════════════════════════════════════════════
+//  LIGHTING  (fluorescent office feel)
+// ═══════════════════════════════════════════════════════════════
+
+scene.add(new THREE.AmbientLight(0xe8f4ff, 0.65));
+
+const sun = new THREE.DirectionalLight(0xfff8f0, 0.85);
+sun.position.set(80, 180, 60);
+sun.castShadow = true;
+sun.shadow.mapSize.width  = 2048;
+sun.shadow.mapSize.height = 2048;
+const sc = sun.shadow.camera;
+sc.left = sc.bottom = -350; sc.right = sc.top = 350; sc.far = 700;
+scene.add(sun);
+
+scene.add(Object.assign(new THREE.DirectionalLight(0xd0e8ff, 0.35), { position: new THREE.Vector3(-60, 80, -120) }));
+
+
+// ═══════════════════════════════════════════════════════════════
+//  HELPERS
+// ═══════════════════════════════════════════════════════════════
+
+function mesh(geo, color, opts = {}) {
+  const mat = new THREE.MeshLambertMaterial({ color, ...opts });
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+function box(w, h, d, color, opts)  { return mesh(new THREE.BoxGeometry(w,h,d), color, opts); }
+function cyl(rTop, rBot, h, segs, color) { return mesh(new THREE.CylinderGeometry(rTop,rBot,h,segs), color); }
+function add(parent, child, x=0, y=0, z=0, rx=0, ry=0, rz=0) {
+  child.position.set(x,y,z);
+  child.rotation.set(rx,ry,rz);
+  parent.add(child);
+  return child;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+//  CUBICLE WORLD
+//  Scale: plane wingspan ≈ 3 units. Desk ≈ 320×220 units.
+//  Plane feels like a tiny insect.
+// ═══════════════════════════════════════════════════════════════
+
+const world = new THREE.Group();
+scene.add(world);
+
+// --- DESK SURFACE ---
+const deskTop = box(320, 5, 220, 0xc4935e);
+deskTop.position.set(0, -2.5, 20);
+deskTop.receiveShadow = true;
+world.add(deskTop);
+
+// Desk lip (front edge trim)
+const deskLip = box(320, 3, 3, 0xb8844e);
+deskLip.position.set(0, 0.5, 131);
+world.add(deskLip);
+
+// Desk legs
+const legGeo = new THREE.BoxGeometry(6, 55, 6);
+const legMat = new THREE.MeshLambertMaterial({ color: 0xa07848 });
+[[-154,-30,-85],[-154,-30,125],[154,-30,-85],[154,-30,125]].forEach(([x,y,z]) => {
+  const l = new THREE.Mesh(legGeo, legMat);
+  l.position.set(x,y,z); l.castShadow = true; world.add(l);
+});
+
+// --- CARPET FLOOR ---
+const carpet = mesh(new THREE.PlaneGeometry(1000,1000), 0x5e6b57);
+carpet.rotation.x = -Math.PI/2; carpet.position.y = -57; carpet.receiveShadow = true;
+world.add(carpet);
+
+// Carpet tiles pattern (just a couple of overlapping planes with slight color shifts)
+const tileDetail = mesh(new THREE.PlaneGeometry(1000,1000), 0x586457);
+tileDetail.rotation.x = -Math.PI/2; tileDetail.position.y = -56.9;
+world.add(tileDetail);
+
+// --- CUBICLE WALLS ---
+const wallColor = 0xb0a090;
+const wallH = 220;
+
+const backWall = box(330, wallH, 5, wallColor);
+backWall.position.set(0, wallH/2 - 5, -108); backWall.receiveShadow = true;
+world.add(backWall);
+
+const leftWall = box(5, wallH, 250, wallColor);
+leftWall.position.set(-165, wallH/2 - 5, 17); leftWall.receiveShadow = true;
+world.add(leftWall);
+
+const rightWall = box(5, wallH, 250, wallColor);
+rightWall.position.set(165, wallH/2 - 5, 17); rightWall.receiveShadow = true;
+world.add(rightWall);
+
+// Cubicle wall fabric texture (horizontal lines)
+for (let i = 0; i < 6; i++) {
+  const stripe = box(329, 1, 2, 0xa09080);
+  stripe.position.set(0, 20 + i * 30, -105.5);
+  world.add(stripe);
+}
+
+// --- CEILING TILES ---
+const ceiling = box(340, 4, 260, 0xe2ddd4);
+ceiling.position.set(0, wallH - 2, 17);
+world.add(ceiling);
+
+// Ceiling light fixtures (2 rows)
+[[-90, 0], [90, 0]].forEach(([x, z]) => {
+  const fixture = box(70, 2, 18, 0xf5f2e8);
+  fixture.position.set(x, wallH - 4, z);
+  world.add(fixture);
+  // Emit light downward
+  const pt = new THREE.PointLight(0xfff8e8, 1.1, 280, 1.2);
+  pt.position.set(x, wallH - 12, z);
+  scene.add(pt);
+});
+
+// --- MONITOR ---
+const monGroup = new THREE.Group();
+world.add(monGroup);
+monGroup.position.set(-30, 0, -68);
+
+const monBase   = add(monGroup, box(18, 3, 22, 0x1e1e1e),  0,  1.5, 0);
+const monNeck   = add(monGroup, box(4,  20, 4,  0x1e1e1e),  0, 12.5, 0);
+const monScreen = add(monGroup, box(96, 62, 4,  0x111820),  0, 51,   0);
+// Screen glow
+const screenContent = add(monGroup, box(90, 57, 0.5, 0x1a3a5c), 0, 51, -2.3);
+
+// --- KEYBOARD ---
+const kbGroup = new THREE.Group();
+world.add(kbGroup);
+kbGroup.position.set(-20, 0, -18);
+
+const kbBody  = add(kbGroup, box(72, 3, 26, 0xd4d0c4), 0, 1.5, 0);
+// Key rows (decorative)
+for (let row = 0; row < 4; row++) {
+  const keyRow = add(kbGroup, box(64, 0.5, 4, 0xc0bcb0), 0, 3.3, -8 + row * 6);
+}
+
+// --- COFFEE MUG ---
+const mugGroup = new THREE.Group();
+world.add(mugGroup);
+mugGroup.position.set(72, 0, -58);
+
+const mugBody   = add(mugGroup, cyl(8, 7.2, 20, 18, 0xb83820), 0, 10, 0);
+const mugRim    = add(mugGroup, cyl(8.2, 8, 1.5, 18, 0xcc4428), 0, 20.8, 0);
+const mugBottom = add(mugGroup, cyl(7.4, 7.4, 1, 18, 0xa82c18), 0, 0.5, 0);
+const mugInside = add(mugGroup, cyl(6.5, 6.5, 1, 18, 0x261208), 0, 20.2, 0);
+// Handle
+const handle = add(mugGroup, box(2, 9, 2, 0xb83820), 9.5, 11, 0);
+
+// --- PENCIL CUP ---
+const cupGroup = new THREE.Group();
+world.add(cupGroup);
+cupGroup.position.set(95, 0, -68);
+
+add(cupGroup, cyl(10, 9.2, 26, 16, 0x5533aa), 0, 13, 0);
+add(cupGroup, cyl(9.8, 9.8, 1, 16, 0x3a2288), 0, 26.5, 0); // rim
+
+const pencilColors = [0xf5c500, 0xff5522, 0x2277dd, 0x22aa44, 0xff2266, 0xff9900, 0x44ddcc];
+for (let i = 0; i < 7; i++) {
+  const angle = (i / 7) * Math.PI * 2;
+  const r = 4 + (i % 2) * 2;
+  const pGroup = new THREE.Group();
+  pGroup.position.set(
+    95 + Math.sin(angle) * r,
+    28 + (i % 3) * 3,
+    -68 + Math.cos(angle) * r
+  );
+  pGroup.rotation.z = (Math.random() - 0.5) * 0.22;
+  pGroup.rotation.x = (Math.random() - 0.5) * 0.12;
+
+  // Pencil body
+  const pBody = cyl(0.9, 0.9, 44, 6, pencilColors[i]);
+  pBody.position.y = 22;
+  pGroup.add(pBody);
+  // Eraser
+  const pEraser = cyl(0.9, 0.9, 3, 6, 0xffb3a0);
+  pEraser.position.y = 45;
+  pGroup.add(pEraser);
+  // Tip
+  const pTip = cyl(0, 0.9, 4, 6, 0xf5e8c0);
+  pTip.position.y = -0.5;
+  pGroup.add(pTip);
+  world.add(pGroup);
+}
+
+// --- STAPLER ---
+const stGroup = new THREE.Group();
+world.add(stGroup);
+stGroup.position.set(58, 0, -32);
+
+add(stGroup, box(28, 5, 10, 0x2a2a2a), 0, 2.5, 0);      // base
+add(stGroup, box(26, 4, 9,  0x333333), 0, 8.5, 0.5);     // top arm
+add(stGroup, box(6,  4, 9,  0x222222), -8, 7,  0.3);     // hinge bump
+
+// --- PAPER STACK ---
+const paperGroup = new THREE.Group();
+world.add(paperGroup);
+paperGroup.position.set(110, 0, -75);
+
+for (let i = 0; i < 5; i++) {
+  const sheet = box(58, 0.5 + (i === 0 ? 0.5 : 0), 44, i % 2 === 0 ? 0xf5f5ee : 0xeeeee5);
+  sheet.position.y = i * 0.5 + 0.25;
+  sheet.rotation.y = (i - 2) * 0.015; // slight offset per sheet
+  paperGroup.add(sheet);
+}
+
+// --- MOUSE ---
+const mouseGroup = new THREE.Group();
+world.add(mouseGroup);
+mouseGroup.position.set(40, 0, -15);
+
+add(mouseGroup, box(14, 5, 20, 0x1e1e1e), 0, 2.5, 0);
+add(mouseGroup, box(6, 0.5, 18, 0x2a2a2a), -2, 5.3, 0); // left click
+add(mouseGroup, box(6, 0.5, 18, 0x2a2a2a),  3, 5.3, 0); // right click
+add(mouseGroup, cyl(1.5, 1.5, 2, 8, 0x333333), 0.5, 5.5, -3); // scroll wheel
+
+
+// ═══════════════════════════════════════════════════════════════
+//  PLACEHOLDER PLANE
+// ═══════════════════════════════════════════════════════════════
+
+const planeGroup = new THREE.Group();
+scene.add(planeGroup);
+
+// Fuselage (main body) — pointing down -Z (forward)
+const fuselage = box(0.45, 0.35, 2.2, 0xe8dfc8);
+planeGroup.add(fuselage);
+
+// Nose cone
+const noseCone = mesh(new THREE.ConeGeometry(0.18, 0.7, 4), 0xddd0b0);
+noseCone.rotation.x = Math.PI / 2;
+noseCone.position.z = -1.45;
+planeGroup.add(noseCone);
+
+// Wings (swept, -Z is forward so wings angle back)
+[-1, 1].forEach(side => {
+  const wing = box(1.3, 0.06, 0.85, 0xddd4be);
+  wing.position.set(side * 1.05, 0, 0.1);
+  wing.rotation.y = side * -0.22; // sweep angle
+  planeGroup.add(wing);
+
+  // Wing tip
+  const wingtip = box(0.15, 0.06, 0.55, 0xd0c8b0);
+  wingtip.position.set(side * 1.7, 0.05, 0.22);
+  planeGroup.add(wingtip);
+
+  // Engine nacelle under each wing
+  const nacelle = cyl(0.12, 0.14, 0.65, 8, 0xc8bea8);
+  nacelle.rotation.x = Math.PI / 2;
+  nacelle.position.set(side * 0.75, -0.12, 0.3);
+  planeGroup.add(nacelle);
+
+  // Horizontal stabilizer (rear)
+  const hStab = box(0.6, 0.05, 0.38, 0xccc4ae);
+  hStab.position.set(side * 0.52, 0.04, 0.9);
+  hStab.rotation.y = side * -0.15;
+  planeGroup.add(hStab);
+});
+
+// Vertical tail fin
+const vFin = box(0.06, 0.48, 0.55, 0xccc4ae);
+vFin.position.set(0, 0.28, 0.85);
+planeGroup.add(vFin);
+
+// Cockpit canopy
+const canopy = box(0.3, 0.18, 0.55, 0x88aacc, { transparent: true, opacity: 0.65 });
+canopy.position.set(0, 0.22, -0.4);
+planeGroup.add(canopy);
+
+
+// ═══════════════════════════════════════════════════════════════
+//  FLIGHT STATE
+// ═══════════════════════════════════════════════════════════════
+
+const F = {
+  pos:      new THREE.Vector3(0, 28, 90),
+  vel:      new THREE.Vector3(0, 0, 0),
+  quat:     new THREE.Quaternion(),
+
+  pitchRate: 0,
+  rollRate:  0,
+  yawRate:   0,
+
+  speed:    14,
+  throttle: 0.45,
+
+  // Tuning — tweak these to change the feel
+  THROTTLE_RAMP:  0.45,   // how fast throttle responds
+  SPEED_MIN:      4,
+  SPEED_MAX:      55,
+  SPEED_CRUISE:   22,
+
+  PITCH_MAX:      1.5,    // rad/s at full input
+  ROLL_MAX:       2.4,
+  YAW_MAX:        0.65,
+
+  INPUT_RAMP:     7.0,    // how snappily angular rate follows input (higher = snappier)
+  ANGULAR_DECAY:  5.5,    // how fast rotation decays when input released
+
+  GRAVITY:        4.2,
+  LIFT_COEFF:     0.9,    // lift generated by speed
+};
+
+function resetFlight() {
+  F.pos.set(0, 28, 90);
+  F.vel.set(0, 0, 0);
+  F.quat.identity();
+  F.pitchRate = F.rollRate = F.yawRate = 0;
+  F.speed = 14; F.throttle = 0.45;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+//  INPUT
+// ═══════════════════════════════════════════════════════════════
+
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true;  if(['Space','ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup',   e => { keys[e.code] = false; });
+
+function getRawInput() {
+  const inp = { pitch: 0, roll: 0, yaw: 0, thrUp: 0, thrDn: 0 };
+
+  if (keys['KeyW'] || keys['ArrowUp'])    inp.pitch -= 1;
+  if (keys['KeyS'] || keys['ArrowDown'])  inp.pitch += 1;
+  if (keys['KeyA'] || keys['ArrowLeft'])  inp.roll  -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) inp.roll  += 1;
+  if (keys['KeyQ'])                       inp.yaw   -= 1;
+  if (keys['KeyE'])                       inp.yaw   += 1;
+  if (keys['ShiftLeft'] || keys['ShiftRight'])   inp.thrUp = 1;
+  if (keys['ControlLeft']||keys['ControlRight']) inp.thrDn = 1;
+
+  // Gamepad
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gps) {
+    if (!gp) continue;
+    const dz = v => Math.abs(v) > 0.1 ? v : 0;
+    inp.roll  += dz(gp.axes[0]);
+    inp.pitch += dz(gp.axes[1]);
+    inp.yaw   += dz(gp.axes[2]);
+
+    // R2 / L2 via buttons (standard mapping index 7 / 6)
+    if (gp.buttons[7]) inp.thrUp = Math.max(inp.thrUp, gp.buttons[7].value);
+    if (gp.buttons[6]) inp.thrDn = Math.max(inp.thrDn, gp.buttons[6].value);
+
+    // Bumpers for yaw (L1/R1 = 4/5)
+    if (gp.buttons[4] && gp.buttons[4].pressed) inp.yaw -= 1;
+    if (gp.buttons[5] && gp.buttons[5].pressed) inp.yaw += 1;
+    break;
+  }
+
+  // Clamp to [-1, 1]
+  inp.pitch = Math.max(-1, Math.min(1, inp.pitch));
+  inp.roll  = Math.max(-1, Math.min(1, inp.roll));
+  inp.yaw   = Math.max(-1, Math.min(1, inp.yaw));
+  return inp;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+//  CAMERA STATE
+// ═══════════════════════════════════════════════════════════════
+
+const CAM = {
+  pos:     new THREE.Vector3(0, 32, 105),
+  lookAt:  new THREE.Vector3(0, 28,  80),
+
+  DIST:     8.5,    // follow distance behind plane
+  HEIGHT:   2.2,    // height above plane origin
+  LOOK_FWD: 5.5,    // look ahead of plane
+
+  POS_LAG:  0.055,  // lower = floatier / more lag
+  LOOK_LAG: 0.090,
+};
+
+
+// ═══════════════════════════════════════════════════════════════
+//  UPDATE LOOP
+// ═══════════════════════════════════════════════════════════════
+
+const _fwd    = new THREE.Vector3();
+const _up     = new THREE.Vector3();
+const _wUp    = new THREE.Vector3(0, 1, 0);
+const _q      = new THREE.Quaternion();
+
+function updateFlight(dt) {
+  const inp = getRawInput();
+
+  // Throttle
+  F.throttle += (inp.thrUp - inp.thrDn) * F.THROTTLE_RAMP * dt;
+  F.throttle  = Math.max(0, Math.min(1, F.throttle));
+
+  // Speed converges toward throttle-derived target
+  const targetSpeed = F.SPEED_MIN + F.throttle * (F.SPEED_MAX - F.SPEED_MIN);
+  F.speed += (targetSpeed - F.speed) * 1.8 * dt;
+
+  // Angular rates: ramp toward target, decay when no input
+  const tPitch = inp.pitch * F.PITCH_MAX;
+  const tRoll  = inp.roll  * F.ROLL_MAX;
+  const tYaw   = inp.yaw   * F.YAW_MAX;
+
+  const ramp  = F.INPUT_RAMP  * dt;
+  const decay = F.ANGULAR_DECAY * dt;
+
+  F.pitchRate += (tPitch - F.pitchRate) * (inp.pitch !== 0 ? ramp : decay);
+  F.rollRate  += (tRoll  - F.rollRate)  * (inp.roll  !== 0 ? ramp : decay);
+  F.yawRate   += (tYaw   - F.yawRate)   * (inp.yaw   !== 0 ? ramp : decay);
+
+  // Apply rotations (local pitch & roll, world-Y yaw to stay stable)
+  _q.setFromAxisAngle(new THREE.Vector3(1,0,0),  F.pitchRate * dt); F.quat.multiply(_q);
+  _q.setFromAxisAngle(new THREE.Vector3(0,0,1), -F.rollRate  * dt); F.quat.multiply(_q);
+  _q.setFromAxisAngle(_wUp,                     -F.yawRate   * dt); F.quat.premultiply(_q);
+  F.quat.normalize();
+
+  // Get plane axes
+  _fwd.set(0, 0, -1).applyQuaternion(F.quat);
+  _up.set(0, 1, 0).applyQuaternion(F.quat);
+
+  // Velocity = forward * speed
+  F.vel.copy(_fwd).multiplyScalar(F.speed);
+
+  // Gravity vs lift: lift = speed * how much we're pointing up (up.y)
+  const liftRatio = Math.max(0, _up.y) * F.LIFT_COEFF * Math.min(1, F.speed / F.SPEED_CRUISE);
+  F.vel.y -= F.GRAVITY * (1 - liftRatio) * dt;
+
+  F.pos.addScaledVector(F.vel, dt);
+
+  // Floor clamp (desk surface)
+  if (F.pos.y < 1.5) { F.pos.y = 1.5; F.vel.y = 0; }
+
+  if (keys['KeyR']) resetFlight();
+}
+
+function updateCamera(dt) {
+  _fwd.set(0, 0, -1).applyQuaternion(F.quat);
+  _up.set(0, 1, 0).applyQuaternion(F.quat);
+
+  // Blend local up toward world up for smoother rolls
+  const blendedUp = _up.clone().lerp(_wUp, 0.35).normalize();
+
+  const idealPos = F.pos.clone()
+    .addScaledVector(_fwd,      -CAM.DIST)
+    .addScaledVector(blendedUp,  CAM.HEIGHT);
+
+  const idealLook = F.pos.clone().addScaledVector(_fwd, CAM.LOOK_FWD);
+
+  CAM.pos.lerp(idealPos,   CAM.POS_LAG);
+  CAM.lookAt.lerp(idealLook, CAM.LOOK_LAG);
+
+  camera.position.copy(CAM.pos);
+  camera.lookAt(CAM.lookAt);
+}
+
+function updateHUD() {
+  document.getElementById('spdVal').textContent  = String(Math.round(F.speed * 8)).padStart(3,'0');
+  document.getElementById('altVal').textContent  = String(Math.round(F.pos.y)).padStart(3,'0');
+  document.getElementById('thrFill').style.height = (F.throttle * 100) + '%';
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+//  MAIN LOOP
+// ═══════════════════════════════════════════════════════════════
+
+let lastTs = 0;
+let running = false;
+
+function loop(ts) {
+  if (!running) return;
+  requestAnimationFrame(loop);
+
+  const dt = Math.min((ts - lastTs) / 1000, 0.05);
+  lastTs = ts;
+
+  updateFlight(dt);
+  planeGroup.position.copy(F.pos);
+  planeGroup.quaternion.copy(F.quat);
+
+  updateCamera(dt);
+  updateHUD();
+
+  renderer.render(scene, camera);
+}
+
+function startGame() {
+  document.getElementById('start').style.display = 'none';
+  document.getElementById('hud').style.display   = 'block';
+  running = true;
+  lastTs  = performance.now();
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
